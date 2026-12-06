@@ -48,6 +48,8 @@ def add_parsed_at_column():
         cursor.execute('UPDATE parsed_vacancies SET parsed_at = ?', (datetime.now().isoformat(),))
     db.commit()
 
+with app.app_context():
+    create_table_if_not_exists()
 
 @app.route('/')
 def index():
