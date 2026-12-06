@@ -1,0 +1,34 @@
+{% from "_icons.html" import icon %}
+
+{% macro logo(v, cls='logo') %}
+    {% if v.company_logo %}
+        <img class="{{ cls }}" src="{{ v.company_logo }}" alt="" loading="lazy">
+    {% else %}
+        <span class="{{ cls }} {{ cls }}--empty">{{ (v.company or '?')[:1] }}</span>
+    {% endif %}
+{% endmacro %}
+
+{# Строка вакансии: как строка в таблице, а не отдельный блок #}
+{% macro vacancy_row(v) %}
+<a class="row" href="{{ v.link }}" target="_blank" rel="noopener">
+    {{ logo(v) }}
+    <span class="row__main">
+        <span class="row__title">{{ v.title }}</span>
+        <span class="row__sub">
+            {{ v.company or 'Компания не указана' }}
+            {% if v.location %}<span class="dot"></span>{{ v.location }}{% endif %}
+            {% if v.remote %}<span class="dot"></span><span class="hl">удалённо</span>{% endif %}
+        </span>
+    </span>
+    <span class="row__skills">
+        {% for s in v.skills[:3] %}<span class="tag">{{ s }}</span>{% endfor %}
+        {% if v.skills|length > 3 %}<span class="tag tag--more">+{{ v.skills|length - 3 }}</span>{% endif %}
+    </span>
+    <span class="row__level">{{ v.qualification.split('(')[-1].rstrip(')') if v.qualification else '—' }}</span>
+    <span class="row__salary">
+        {% if v.salary %}{{ v.salary }}{% else %}<span class="muted">не указана</span>{% endif %}
+        {% if v.published_at %}<small>{{ v.published_at|day }}</small>{% endif %}
+    </span>
+    <span class="row__go">{{ icon('arrow', 16) }}</span>
+</a>
+{% endmacro %}

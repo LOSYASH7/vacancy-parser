@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Vacancy Parser{% endblock %} · Vacancy Parser</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23140c12'/><circle cx='14' cy='14' r='6' fill='none' stroke='%23f0b8dc' stroke-width='3'/><path d='m19 19 5 5' stroke='%23f0b8dc' stroke-width='3' stroke-linecap='round'/></svg>">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% from "_icons.html" import icon %}
+{% set ep = request.endpoint %}
+<div class="shell">
+    <aside class="sidebar">
+        <a class="brand" href="{{ url_for('index') }}">
+            <span class="brand__mark">{{ icon('search', 16) }}</span>
+            <span>Vacancy Parser</span>
+        </a>
+        <nav class="side-nav">
+            <a href="{{ url_for('index') }}" class="{{ 'active' if ep == 'index' }}">{{ icon('home') }}<span>Дашборд</span></a>
+            <a href="{{ url_for('vacancies') }}" class="{{ 'active' if ep == 'vacancies' }}">{{ icon('list') }}<span>Вакансии</span></a>
+            <a href="{{ url_for('analytics') }}" class="{{ 'active' if ep == 'analytics' }}">{{ icon('chart') }}<span>Аналитика</span></a>
+        </nav>
+        <div class="side-bottom">
+            <a href="{{ url_for('export_csv') }}">{{ icon('download') }}<span>Экспорт CSV</span></a>
+            <a href="https://career.habr.com" target="_blank" rel="noopener">{{ icon('globe') }}<span>Habr Career</span></a>
+        </div>
+    </aside>
+
+    <div class="content">
+        <header class="topline">
+            <div>
+                <h1 class="page-title">{% block heading %}{% endblock %}</h1>
+                <p class="page-sub">{% block subheading %}{% endblock %}</p>
+            </div>
+            <form class="quick" action="{{ url_for('vacancies') }}" method="get" role="search">
+                {{ icon('search', 16) }}
+                <input name="text" placeholder="Поиск по сохранённым вакансиям" value="{{ request.args.get('text', '') }}">
+            </form>
+        </header>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+                <div class="toast toast--{{ category }}">{{ message }}</div>
+            {% endfor %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </div>
+</div>
+
+<div class="loader" id="loader" hidden>
+    <div class="loader__box">
+        <div class="spinner"></div>
+        <p class="loader__title">Собираю вакансии</p>
+        <p class="muted">Между страницами есть пауза, чтобы не нагружать сайт. Обычно это 5–20 секунд.</p>
+    </div>
+</div>
+<script>
+    document.querySelectorAll('form[data-loader]').forEach(function (form) {
+        form.addEventListener('submit', function () { document.getElementById('loader').hidden = false; });
+    });
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

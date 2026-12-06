@@ -1,23 +1,38 @@
 # Vacancy Parser
 
-A small web app that collects job vacancies from [Habr Career](https://career.habr.com), stores them in SQLite and shows simple analytics: which companies and positions appear most often.
+A web app that collects job vacancies from [Habr Career](https://career.habr.com), stores them in SQLite and shows analytics: which skills, companies and cities appear most often, and what salaries are offered.
 
-![Screenshot of the search page](docs/screenshot.png)
-<!-- Add a screenshot: save it as docs/screenshot.png -->
+![Search page](docs/screenshot.png)
+
+| Vacancies with filters | Analytics |
+|---|---|
+| ![Vacancies](docs/vacancies.png) | ![Analytics](docs/analytics.png) |
 
 ## Features
 
-- **Search**: enter a job title, skills, city or company and the app parses all matching vacancies.
-- **Filter**: narrow down the saved results without parsing again.
-- **Latest vacancies**: the 10 most recently parsed vacancies.
-- **Analytics**: number of vacancies by company and by job title.
+- **Search**: job title, skills, city, company, "remote only" and "with salary only". You choose how many pages to scan.
+- **Rich vacancy cards**: company logo, salary, city, remote work, level (Junior/Middle/Senior), skills, publication date.
+- **Filters and sorting** over saved vacancies: by text, city, company, skill; sort by date, salary or company.
+- **Analytics**: top skills, companies, cities, levels, median salary, share of remote jobs.
+- **CSV export** of the current list (opens correctly in Excel).
+- **Search history** on the main page.
+- Dark dashboard design with a sidebar, an SVG chart of publications by day (no JS libraries), works on mobile.
+
+## How the parser works
+
+1. It first asks the JSON API that Habr Career's own frontend uses. If the API is unavailable or changes, it falls back to parsing the HTML page.
+2. It waits between pages (`PARSER_DELAY`, 1 second by default) and retries on errors with a growing pause, so the site isn't overloaded.
+3. It stops at the last page instead of requesting empty pages.
+4. Duplicates are skipped. Saved vacancies are updated instead of wiping the table on every search, so the database grows over time.
+5. City and company filters are checked against the vacancy's location and company fields (not the title).
 
 ## Tech stack
 
-- Python 3, Flask
-- Requests + BeautifulSoup (web scraping)
+- Python 3.12, Flask
+- Requests + BeautifulSoup
 - SQLite
 - Docker, Docker Compose
+- pytest
 
 ## Run with Docker
 
@@ -27,7 +42,7 @@ cd vacancy-parser
 docker compose up --build
 ```
 
-Then open http://localhost:5000 in your browser.
+Then open http://localhost:5000. The database is saved to `data/vacancies.db`.
 
 ## Run locally (without Docker)
 
@@ -35,31 +50,50 @@ Then open http://localhost:5000 in your browser.
 python -m venv venv
 source venv/bin/activate      # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-python app.py
+flask --app app run           # or: python app.py
 ```
+
+## Command-line version
+
+```bash
+python main.py "Python developer" --city Москва --pages 3 --remote
+```
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+## Settings (environment variables)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_PATH` | `data/vacancies.db` | where SQLite database is stored |
+| `PARSER_DELAY` | `1.0` | pause between pages, seconds |
+| `SECRET_KEY` | `dev-secret-change-me` | Flask secret key |
+| `FLASK_DEBUG` | — | `1` turns on debug mode |
 
 ## Project structure
 
 ```
-app.py            # Flask app: routes, parsing, database
-main.py           # Command-line version of the parser
-templates/        # HTML pages
-Dockerfile
-docker-compose.yml
-requirements.txt
+app.py             # Flask app: pages and routes
+habr_parser.py     # parser: Habr Career API + HTML fallback
+db.py              # SQLite: schema, saving, search, statistics
+main.py            # command-line version
+templates/         # HTML pages (Jinja2)
+static/style.css   # styles
+tests/             # pytest tests
+docs/              # screenshots
 ```
-
-## How it works
-
-1. The app builds a search URL from your query and goes through result pages one by one.
-2. For each vacancy it saves the title, company, skills and link.
-3. The data is stored in `vacancies.db` (SQLite) and shown on the results and analytics pages.
 
 ## Plans
 
-- [ ] Parse more job sites
-- [ ] Export results to CSV
-- [ ] Charts on the analytics page
+- [x] Export results to CSV
+- [x] Charts on the analytics page
+- [ ] Parse more job sites (hh.ru)
+- [ ] Run searches in the background with a progress bar
 
 ## Author
 

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Аналитика{% endblock %}
+{% block heading %}Аналитика{% endblock %}
+{% block subheading %}По всем вакансиям в базе{% endblock %}
+
+{% macro bars(items, param) %}
+    {% if items %}
+        {% set top = items[0][1] %}
+        <ul class="bars">
+            {% for name, count in items %}
+                <li>
+                    {% if param %}<a href="{{ url_for('vacancies', **{param: name}) }}" class="bars__label">{{ name }}</a>{% else %}<span class="bars__label">{{ name }}</span>{% endif %}
+                    <div class="bars__track"><div class="bars__fill" style="width: {{ (count / top * 100)|round(1) }}%"></div></div>
+                    <span class="bars__value">{{ count }}</span>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="muted">Пока нет данных</p>
+    {% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="kpis">
+    <div class="panel kpi"><span class="panel__label">Вакансий</span><b>{{ stats.total }}</b></div>
+    <div class="panel kpi"><span class="panel__label">Компаний</span><b>{{ stats.companies_count }}</b></div>
+    <div class="panel kpi"><span class="panel__label">Можно удалённо</span><b>{% if stats.total %}{{ (stats.remote / stats.total * 100)|round|int }}%{% else %}—{% endif %}</b></div>
+    <div class="panel kpi"><span class="panel__label">Медианная зарплата</span><b>{% if stats.median_salary %}{{ stats.median_salary|money }} ₽{% else %}—{% endif %}</b></div>
+</div>
+
+<div class="two-col">
+    <section class="panel"><div class="panel__head"><span class="panel__label">Навыки</span></div>{{ bars(stats.top_skills, 'skill') }}</section>
+    <section class="panel"><div class="panel__head"><span class="panel__label">Компании</span></div>{{ bars(stats.top_companies, 'company') }}</section>
+    <section class="panel"><div class="panel__head"><span class="panel__label">Города</span></div>{{ bars(stats.top_cities, 'city') }}</section>
+    <section class="panel"><div class="panel__head"><span class="panel__label">Уровень</span></div>{{ bars(stats.levels, None) }}</section>
+</div>
+{% endblock %}
