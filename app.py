@@ -1,261 +1,217 @@
-from flask import Flask, render_template, request, g
-import requests
-from bs4 import BeautifulSoup
-import sqlite3
-from urllib.parse import urljoin
-from datetime import datetime
+"""Веб-интерфейс парсера вакансий (Flask)."""
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import os
+
+from flask import Flask, Response, flash, g, redirect, render_template, request, url_for
+
+import db
+from habr_parser import HabrParser, HabrUnavailable, SearchParams
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 app = Flask(__name__)
-DATABASE = 'vacancies.db'
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
+app.config["PARSER_DELAY"] = float(os.environ.get("PARSER_DELAY", "1.0"))
 
 
 def get_db():
-    db = getattr(g, '_database', None)
-    if db is None:
-        db = g._database = sqlite3.connect(DATABASE)
-    return db
+    if "db" not in g:
+        g.db = db.connect()
+    return g.db
 
 
 @app.teardown_appcontext
-def close_connection(exception):
-    db = getattr(g, '_database', None)
-    if db is not None:
-        db.close()
+def close_db(exception=None):
+    conn = g.pop("db", None)
+    if conn is not None:
+        conn.close()
 
 
-def create_table_if_not_exists():
-    db = get_db()
-    cursor = db.cursor()
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS parsed_vacancies (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT,
-            company TEXT,
-            skills TEXT,
-            link TEXT UNIQUE,
-            parsed_at TEXT
-        )
-    ''')
-    db.commit()
-
-def add_parsed_at_column():
-    db = get_db()
-    cursor = db.cursor()
-    try:
-        cursor.execute('SELECT parsed_at FROM parsed_vacancies LIMIT 1')
-    except sqlite3.OperationalError:
-        cursor.execute('ALTER TABLE parsed_vacancies ADD COLUMN parsed_at TEXT')
-        cursor.execute('UPDATE parsed_vacancies SET parsed_at = ?', (datetime.now().isoformat(),))
-    db.commit()
-
+# Таблицы создаются при запуске приложения любым способом: flask run, python app.py, Docker
 with app.app_context():
-    create_table_if_not_exists()
+    db.init_db(get_db())
 
-@app.route('/')
+
+def _flag(name: str) -> bool:
+    return request.values.get(name) in ("1", "on", "true")
+
+
+def _filters_from_args() -> dict:
+    return {
+        "text": request.args.get("text", "").strip(),
+        "city": request.args.get("city", "").strip(),
+        "company": request.args.get("company", "").strip(),
+        "skill": request.args.get("skill", "").strip(),
+        "remote_only": _flag("remote_only"),
+        "salary_only": _flag("salary_only"),
+        "sort": request.args.get("sort", "new"),
+    }
+
+
+@app.template_filter("money")
+def money(value):
+    if value is None:
+        return ""
+    return f"{int(value):,}".replace(",", " ")
+
+
+MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
+
+
+@app.template_filter("day")
+def day_label(iso: str) -> str:
+    """'2026-12-06' -> '6 дек'"""
+    try:
+        y, m, d = iso[:10].split("-")
+        return f"{int(d)} {MONTHS[int(m) - 1]}"
+    except (ValueError, IndexError):
+        return iso
+
+
+@app.template_global()
+def area_chart(points, width=760, height=220, pad=8):
+    """Готовит SVG-пути для плавного графика без JS-библиотек."""
+    values = [v for _, v in points]
+    if not values:
+        return None
+    top = max(max(values), 1)
+    top = top + (-top % 4) or 4  # «красивый» максимум, делится на 4
+    step = width / max(len(values) - 1, 1)
+    xy = [(i * step, pad + (height - 2 * pad) * (1 - v / top)) for i, v in enumerate(values)]
+
+    path = f"M{xy[0][0]:.1f},{xy[0][1]:.1f}"
+    for i in range(len(xy) - 1):  # кривая Катмулла-Рома → кубические Безье
+        p0 = xy[i - 1] if i else xy[i]
+        p1, p2 = xy[i], xy[i + 1]
+        p3 = xy[i + 2] if i + 2 < len(xy) else p2
+        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
+        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        path += f" C{c1[0]:.1f},{c1[1]:.1f} {c2[0]:.1f},{c2[1]:.1f} {p2[0]:.1f},{p2[1]:.1f}"
+    area = f"{path} L{xy[-1][0]:.1f},{height} L0,{height} Z"
+
+    peak = max(range(len(values)), key=lambda i: values[i])
+    every = max(len(points) // 6, 1)
+    return {
+        "width": width, "height": height, "line": path, "area": area,
+        "ticks": [(round(top * k / 4), pad + (height - 2 * pad) * (1 - k / 4)) for k in range(5)],
+        "labels": [(xy[i][0], points[i][0]) for i in range(0, len(points), every)],
+        "peak": {"x": xy[peak][0], "y": xy[peak][1], "value": values[peak], "date": points[peak][0]},
+    }
+
+
+@app.route("/")
 def index():
-    return render_template('index.html')
-
-
-@app.route('/advanced_search', methods=['POST'])
-def advanced_search():
-    city = request.form.get('city')
-    company = request.form.get('company')
-    job_title = request.form.get('job_title')
-    skills = request.form.get('skills')
-
-    vacancies = parse_vacancies(city, company, job_title, skills)
-
-    return render_template('results.html', vacancies=vacancies)
-
-
-@app.route('/retry_search', methods=['POST'])
-def retry_search():
-    city = request.form.get('city')
-    company = request.form.get('company')
-    job_title = request.form.get('job_title')
-    skills = request.form.get('skills')
-
-    vacancies = filter_vacancies(city, company, job_title, skills)
-
-    return render_template('results.html', vacancies=vacancies)
-
-
-@app.route('/latest_vacancies')
-def latest_vacancies():
-    db = get_db()
-    cursor = db.cursor()
-    cursor.execute(
-        'SELECT title, company, skills, link, parsed_at FROM parsed_vacancies ORDER BY parsed_at DESC LIMIT 10')
-    latest_vacancies = cursor.fetchall()
-    return render_template('latest_vacancies.html', vacancies=latest_vacancies)
-
-
-@app.route('/parsing_analysis')
-def parsing_analysis():
-    db = get_db()
-    cursor = db.cursor()
-
-    # Получаем параметры из строки запроса
-    company_filter = request.args.get('company')
-    title_filter = request.args.get('title')
-
-    # Отладочный вывод
-    print(f"Company filter: {company_filter}")
-    print(f"Title filter: {title_filter}")
-
-    # Формируем запрос для компаний
-    company_where_clauses = []
-    company_params = {}
-    if company_filter:
-        company_where_clauses.append("company = :company")
-        company_params['company'] = company_filter
-    if title_filter:
-        company_where_clauses.append("title = :title")
-        company_params['title'] = title_filter
-
-    company_query = "SELECT COUNT(*), company FROM parsed_vacancies"
-    if company_where_clauses:
-        company_query += " WHERE " + " AND ".join(company_where_clauses)
-    company_query += " GROUP BY company"
-    print(f"Executing company query: {company_query} with params: {company_params}")
-    cursor.execute(company_query, company_params)
-    company_count = cursor.fetchall()
-    print(f"Company count: {company_count}")  # Отладка
-
-    # Формируем запрос для должностей
-    title_where_clauses = []
-    title_params = {}
-    if company_filter:
-        title_where_clauses.append("company = :company")
-        title_params['company'] = company_filter
-    if title_filter:
-        title_where_clauses.append("title = :title")
-        title_params['title'] = title_filter
-
-    title_query = "SELECT COUNT(*), title FROM parsed_vacancies"
-    if title_where_clauses:
-        title_query += " WHERE " + " AND ".join(title_where_clauses)
-    title_query += " GROUP BY title"
-    print(f"Executing title query: {title_query} with params: {title_params}")
-    cursor.execute(title_query, title_params)
-    job_count = cursor.fetchall()
-    print(f"Job count: {job_count}")  # Отладка
-
-    # Формируем запрос для общего количества
-    total_where_clauses = []
-    total_params = {}
-    if company_filter:
-        total_where_clauses.append("company = :company")
-        total_params['company'] = company_filter
-    if title_filter:
-        total_where_clauses.append("title = :title")
-        total_params['title'] = title_filter
-
-    total_query = "SELECT COUNT(*) FROM parsed_vacancies"
-    if total_where_clauses:
-        total_query += " WHERE " + " AND ".join(total_where_clauses)
-    print(f"Executing total query: {total_query} with params: {total_params}")
-    cursor.execute(total_query, total_params)
-    total_found = cursor.fetchone()[0]
-    print(f"Total found: {total_found}")  # Отладка
-
-    return render_template('parsing_analysis.html', company_count=company_count, job_count=job_count, total_found=total_found)
-
-
-def get_all_vacancies():
-    db = get_db()
-    cursor = db.cursor()
-    cursor.execute('SELECT title, company, skills, link, parsed_at FROM parsed_vacancies')
-    all_vacancies = cursor.fetchall()
-    return all_vacancies
-
-
-def build_query_string(city, company, job_title, skills):
-    query_parts = []
-    if job_title:
-        query_parts.append(job_title)
-    if skills:
-        query_parts.append(skills)
-    if city:
-        query_parts.append(city)
-    if company:
-        query_parts.append(company)
-    return "+".join(query_parts)
-
-
-def parse_vacancies(city, company, job_title, skills):
-    query_string = build_query_string(city, company, job_title, skills)
-
-    db = get_db()
-    cursor = db.cursor()
-
-    # Очистка таблицы перед добавлением новых данных
-    cursor.execute("DELETE FROM parsed_vacancies")
-    db.commit()
-
-    vacancies_data = []
-    page = 1
-    while True:
-        url = f"https://career.habr.com/vacancies?type=all&page={page}&q={query_string}"
-        response = requests.get( url )
-        if response.status_code != 200:
-            break
-        soup = BeautifulSoup( response.text, 'html.parser' )
-        vacancies = soup.find_all( 'div', class_='vacancy-card' )
-        if not vacancies:
-            break
-        for vacancy in vacancies:
-            title_element = vacancy.find( 'div', class_='vacancy-card__title' )
-            company_element = vacancy.find( 'div', class_='vacancy-card__company' )
-            skills_element = vacancy.find( 'div', class_='vacancy-card__skills' )
-            link_element = title_element.find( 'a', href=True )
-            title = title_element.text.strip() if title_element else 'N/A'
-            company = company_element.text.strip() if company_element else 'N/A'
-            skills = skills_element.text.strip() if skills_element else 'N/A'
-            link = urljoin( "https://career.habr.com", link_element['href'] ) if link_element else '#'
-            vacancies_data.append( {
-                'title': title,
-                'company': company,
-                'skills': skills,
-                'link': link
-            } )
-        page += 1
-
-    # Добавление новых записей в базу данных
-    cursor.executemany(
-        'INSERT INTO parsed_vacancies (title, company, skills, link, parsed_at) VALUES (?, ?, ?, ?, ?)',
-        [(v['title'], v['company'], v['skills'], v['link'], datetime.now().isoformat()) for v in vacancies_data]
+    conn = get_db()
+    days = request.args.get("days", 30, type=int)
+    days = days if days in (7, 14, 30, 90) else 30
+    return render_template(
+        "index.html",
+        days=days,
+        stats=db.stats(conn, days=days),
+        searches=db.recent_searches(conn),
+        latest=db.find_vacancies(conn, limit=8),
     )
-    db.commit()
-
-    return vacancies_data
-def filter_vacancies(city=None, company=None, job_title=None, skills=None):
-    db = get_db()
-    cursor = db.cursor()
-    query = "SELECT title, company, skills, link, parsed_at FROM parsed_vacancies WHERE 1=1"
-    params = []
-
-    if city:
-        query += " AND title LIKE ?"
-        params.append(f"%{city}%")
-    if company:
-        query += " AND company LIKE ?"
-        params.append(f"%{company}%")
-    if job_title:
-        query += " AND title LIKE ?"
-        params.append(f"%{job_title}%")
-    if skills:
-        query += " AND skills LIKE ?"
-        params.append(f"%{skills}%")
-
-    cursor.execute(query, params)
-    results = cursor.fetchall()
-
-    return results
 
 
-if __name__ == '__main__':
-    with app.app_context():
-        create_table_if_not_exists()
-        add_parsed_at_column()
-    app.run(debug=True)
+@app.route("/search", methods=["POST"])
+def search():
+    job_title = request.form.get("job_title", "").strip()
+    skills = request.form.get("skills", "").strip()
+    try:
+        max_pages = int(request.form.get("max_pages") or 5)
+    except ValueError:
+        max_pages = 5
+    params = SearchParams(
+        query=" ".join(x for x in (job_title, skills) if x),
+        city=request.form.get("city", "").strip(),
+        company=request.form.get("company", "").strip(),
+        remote_only=_flag("remote_only"),
+        salary_only=_flag("salary_only"),
+        max_pages=max_pages,
+    )
+    if not (params.query or params.company):
+        flash("Введите должность, навыки или компанию", "error")
+        return redirect(url_for("index"))
+
+    label = params.query or params.company
+    if not params.query:
+        params.query = params.company
+
+    parser = HabrParser(delay=app.config["PARSER_DELAY"])
+    try:
+        found = parser.search(params)
+    except HabrUnavailable:
+        flash("Habr Career сейчас не отвечает. Проверьте интернет и попробуйте ещё раз.", "error")
+        return redirect(url_for("index"))
+    except Exception:  # сеть, изменение вёрстки и т.п. — не роняем страницу
+        app.logger.exception("Ошибка парсинга")
+        flash("Не получилось загрузить вакансии с Habr Career. Попробуйте ещё раз позже.", "error")
+        return redirect(url_for("index"))
+
+    conn = get_db()
+    new_count = db.save_vacancies(conn, found, label)
+    db.log_search(
+        conn,
+        label,
+        {"city": params.city, "company": params.company, "remote_only": params.remote_only,
+         "salary_only": params.salary_only},
+        len(found),
+        new_count,
+    )
+    if found:
+        flash(f"Найдено вакансий: {len(found)}, из них новых: {new_count}", "success")
+    else:
+        flash("По этому запросу ничего не нашлось. Попробуйте убрать часть фильтров.", "error")
+    return redirect(url_for("vacancies", query=label, city=params.city, company=params.company,
+                            remote_only=int(params.remote_only), salary_only=int(params.salary_only)))
+
+
+@app.route("/vacancies")
+def vacancies():
+    filters = _filters_from_args()
+    query = request.args.get("query", "").strip()
+    items = db.find_vacancies(get_db(), query=query, **filters)
+    return render_template("vacancies.html", vacancies=items, filters=filters, query=query)
+
+
+@app.route("/analytics")
+def analytics():
+    return render_template("analytics.html", stats=db.stats(get_db(), days=90))
+
+
+@app.route("/export.csv")
+def export_csv():
+    items = db.find_vacancies(get_db(), query=request.args.get("query", "").strip(), **_filters_from_args())
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=";")
+    writer.writerow(["Должность", "Компания", "Город", "Удалённо", "Зарплата", "Уровень", "Навыки", "Дата", "Ссылка"])
+    for v in items:
+        writer.writerow([
+            v["title"], v["company"], v["location"], "да" if v["remote"] else "", v["salary"],
+            v["qualification"], ", ".join(v["skills"]), (v["published_at"] or "")[:10], v["link"],
+        ])
+    # BOM нужен, чтобы Excel правильно открыл кириллицу
+    return Response(
+        "﻿" + buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=vacancies.csv"},
+    )
+
+
+# Старые адреса продолжают работать
+@app.route("/latest_vacancies")
+def latest_vacancies():
+    return redirect(url_for("vacancies"))
+
+
+@app.route("/parsing_analysis")
+def parsing_analysis():
+    return redirect(url_for("analytics"))
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=os.environ.get("FLASK_DEBUG") == "1")

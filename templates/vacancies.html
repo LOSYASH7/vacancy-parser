@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_card.html" import vacancy_row %}
+{% from "_icons.html" import icon %}
+{% block title %}Вакансии{% endblock %}
+{% block heading %}Вакансии{% endblock %}
+{% block subheading %}{% if query %}Поиск «{{ query }}» · {% endif %}{{ vacancies|length }} в списке{% endblock %}
+
+{% block content %}
+<form class="panel filterbar" method="get">
+    {% if query %}<input type="hidden" name="query" value="{{ query }}">{% endif %}
+    <span class="filterbar__icon">{{ icon('filter', 16) }}</span>
+    <input class="input" name="text" value="{{ filters.text }}" placeholder="Название или навык">
+    <input class="input" name="city" value="{{ filters.city }}" placeholder="Город">
+    <input class="input" name="company" value="{{ filters.company }}" placeholder="Компания">
+    <input class="input" name="skill" value="{{ filters.skill }}" placeholder="Навык">
+    <select class="input" name="sort">
+        <option value="new" {{ 'selected' if filters.sort == 'new' }}>Сначала новые</option>
+        <option value="salary" {{ 'selected' if filters.sort == 'salary' }}>По зарплате</option>
+        <option value="company" {{ 'selected' if filters.sort == 'company' }}>По компании</option>
+    </select>
+    <div class="filterbar__row">
+    <label class="switch"><input type="checkbox" name="remote_only" value="1" {{ 'checked' if filters.remote_only }}><span></span>Удалёнка</label>
+    <label class="switch"><input type="checkbox" name="salary_only" value="1" {{ 'checked' if filters.salary_only }}><span></span>С зарплатой</label>
+    <span class="filterbar__spacer"></span>
+    <a class="btn btn--ghost" href="{{ url_for('vacancies') }}">Сбросить</a>
+    <button class="btn btn--glow" type="submit">Применить</button>
+    </div>
+</form>
+
+<section class="panel">
+    <div class="panel__head">
+        <span class="panel__label">Список</span>
+        <a class="pill pill--sm" href="{{ url_for('export_csv', query=query, **filters) }}">{{ icon('download', 14) }} CSV</a>
+    </div>
+    <div class="rows-head">
+        <span></span><span>Должность</span><span>Навыки</span><span>Уровень</span><span>Зарплата</span><span></span>
+    </div>
+    <div class="rows">
+        {% for v in vacancies %}
+            {{ vacancy_row(v) }}
+        {% else %}
+            <div class="empty">
+                Ничего не найдено. Измените фильтры или <a href="{{ url_for('index') }}">запустите новый поиск</a>.
+            </div>
+        {% endfor %}
+    </div>
+</section>
+{% endblock %}

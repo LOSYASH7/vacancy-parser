@@ -1,103 +1,187 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Поиск вакансий</title>
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            background-image: url("https://get.wallhere.com/photo/1920x1080-px-black-grunge-stones-textures-1483643.jpg");
-            margin: 0;
-            padding: 0;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-            color: #fff;
-        }
+{% extends "base.html" %}
+{% from "_card.html" import vacancy_row %}
+{% from "_icons.html" import icon %}
+{% block title %}Дашборд{% endblock %}
+{% block heading %}Рынок вакансий{% endblock %}
+{% block subheading %}Сводка по вакансиям, которые собрал парсер{% endblock %}
 
-        form {
-            max-width: 400px;
-            width: 100%;
-            padding: 40px;
-            border: 2px solid #98ACC0; /* светло-синий цвет */
-            border-radius: 10px;
-            background-color: rgba(255, 255, 255, 0.8); /* полупрозрачный белый фон */
-            backdrop-filter: blur(10px);
-            text-align: center;
-            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.2);
-        }
-
-        h1 {
-            color: #333;
-            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5); /* Тень для текста */
-            margin-bottom: 20px;
-        }
-
-        label {
-            display: block;
-            margin-bottom: 10px;
-            color: #333;
-        }
-
-        input[type="text"] {
-            width: 100%;
-            padding: 10px;
-            margin-bottom: 20px;
-            border: 1px solid #98ACC0; /* светло-синий цвет */
-            border-radius: 5px;
-            box-sizing: border-box;
-        }
-
-        input[type="submit"] {
-            background-color: #98ACC0; /* светло-синий цвет */
-            color: #fff;
-            padding: 12px 0;
-            border: none;
-            cursor: pointer;
-            border-radius: 20px;
-            width: 100%;
-            font-size: 16px;
-            font-weight: bold;
-            margin-top: 20px;
-            transition: background-color 0.3s ease, transform 0.3s ease; /* Переход для анимации */
-        }
-
-        input[type="submit"]:hover {
-            background-color: #7898B5; /* изменение цвета при наведении */
-            transform: translateY(-5px); /* подъем кнопки при наведении */
-            box-shadow: 0 12px 24px rgba(0, 0, 0, 0.3); /* усиление тени при наведении */
-        }
-
-        .his_cont {
-            margin-top: 20px;
-            text-align: center;
-        }
-
-        .text1 {
-            color: #98ACC0; /* светло-синий цвет */
-            text-decoration: none;
-        }
-
-        .text1:hover {
-            text-decoration: underline; /* подчеркнутая ссылка при наведении */
-        }
-    </style>
-</head>
-<body>
-    <form action="/advanced_search" method="post">
-        <h1>Поиск вакансий</h1>
-        <label for="city">Город:</label>
-        <input type="text" id="city" name="city"><br>
-        <label for="company">Компания:</label>
-        <input type="text" id="company" name="company"><br>
-        <label for="job_title">Название должности:</label>
-        <input type="text" id="job_title" name="job_title"><br>
-        <label for="skills">Навыки:</label>
-        <input type="text" id="skills" name="skills"><br>
-        <input type="submit" value="Поиск">
-        <div class="his_cont">
-            <a href="/latest_vacancies" class="text1">История запросов</a>
+{% block content %}
+<div class="dash">
+    {# ---------- итог ---------- #}
+    <section class="panel total">
+        <div class="panel__head">
+            <span class="panel__label">Всего в базе</span>
+            <span class="pill pill--sm">{{ days }} дн</span>
         </div>
-    </form>
-</body>
-</html>
+        <div class="total__value">{{ stats.total }}</div>
+        <div class="total__delta">+{{ stats.new_week }} за 7 дней</div>
+        <div class="total__grid">
+            <div><b>{{ stats.companies_count }}</b><span>компаний</span></div>
+            <div><b>{{ stats.with_salary }}</b><span>с зарплатой</span></div>
+            <div><b>{{ stats.remote }}</b><span>удалённо</span></div>
+            <div><b>{% if stats.median_salary %}{{ (stats.median_salary / 1000)|round|int }}k{% else %}—{% endif %}</b><span>медиана, ₽</span></div>
+        </div>
+        {% set sp = area_chart(stats.by_day, 300, 60, 4) %}
+        {% if sp and stats.total %}
+            <svg class="spark" viewBox="0 0 300 60" preserveAspectRatio="none">
+                <defs><linearGradient id="sparkfill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#e9a8d8" stop-opacity=".3"/><stop offset="1" stop-color="#e9a8d8" stop-opacity="0"/>
+                </linearGradient></defs>
+                <path d="{{ sp.area }}" fill="url(#sparkfill)"/>
+                <path d="{{ sp.line }}" class="line"/>
+            </svg>
+        {% endif %}
+    </section>
+
+    {# ---------- новый поиск ---------- #}
+    <section class="panel search-panel">
+        <div class="glow"></div>
+        <div class="panel__head">
+            <span class="panel__label">Новый поиск</span>
+            <span class="muted small">Habr Career</span>
+        </div>
+        <form class="search-form" action="{{ url_for('search') }}" method="post" data-loader>
+            <input class="input input--lg" name="job_title" placeholder="Должность, например Python developer">
+            <div class="search-form__row">
+                <input class="input" name="skills" placeholder="Навыки">
+                <input class="input" name="city" placeholder="Город">
+                <input class="input" name="company" placeholder="Компания">
+            </div>
+            <div class="search-form__row search-form__row--end">
+                <label class="switch"><input type="checkbox" name="remote_only"><span></span>Удалёнка</label>
+                <label class="switch"><input type="checkbox" name="salary_only"><span></span>С зарплатой</label>
+                <select class="input input--sm" name="max_pages" title="Сколько страниц смотреть">
+                    <option value="1">1 стр.</option>
+                    <option value="3">3 стр.</option>
+                    <option value="5" selected>5 стр.</option>
+                    <option value="10">10 стр.</option>
+                    <option value="20">20 стр.</option>
+                </select>
+            </div>
+            <div class="search-form__cta">
+                <p class="muted">Парсер пройдёт по страницам с паузой и сохранит всё в базу</p>
+                <button class="btn btn--glow btn--wide" type="submit">{{ icon('spark', 16) }} Найти вакансии</button>
+            </div>
+        </form>
+    </section>
+
+    {# ---------- топы с вкладками ---------- #}
+    <section class="panel tops" data-tabs>
+        <div class="panel__head">
+            <span class="panel__label">Чаще всего</span>
+            <a class="icon-btn" href="{{ url_for('analytics') }}" title="Вся аналитика">{{ icon('arrow', 16) }}</a>
+        </div>
+        <div class="segmented">
+            <button type="button" class="active" data-tab="skills">Навыки</button>
+            <button type="button" data-tab="cities">Города</button>
+            <button type="button" data-tab="levels">Уровни</button>
+        </div>
+        {% for key, items, param in [('skills', stats.top_skills, 'skill'), ('cities', stats.top_cities, 'city'), ('levels', stats.levels, None)] %}
+            <ul class="toplist" data-pane="{{ key }}" {{ 'hidden' if not loop.first }}>
+                {% for name, count in items[:5] %}
+                    <li>
+                        <span class="toplist__badge">{{ name[:2] }}</span>
+                        {% if param %}<a href="{{ url_for('vacancies', **{param: name}) }}">{{ name }}</a>{% else %}<span>{{ name }}</span>{% endif %}
+                        <span class="toplist__val">{{ count }}<small>{{ (count / stats.total * 100)|round|int }}%</small></span>
+                    </li>
+                {% else %}
+                    <li class="muted">Пока нет данных</li>
+                {% endfor %}
+            </ul>
+        {% endfor %}
+    </section>
+
+    {# ---------- график ---------- #}
+    <section class="panel chart-panel">
+        <div class="panel__head">
+            <span class="panel__label">Публикации вакансий по дням</span>
+            <div class="range">
+                {% for d in (7, 14, 30, 90) %}
+                    <a href="{{ url_for('index', days=d) }}" class="{{ 'active' if d == days }}">{{ d }}Д</a>
+                {% endfor %}
+            </div>
+        </div>
+        {% set c = area_chart(stats.by_day) %}
+        {% if c and stats.total %}
+        <div class="chart">
+            <svg viewBox="-40 -10 {{ c.width + 50 }} {{ c.height + 40 }}" preserveAspectRatio="none">
+                <defs>
+                    <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#e9a8d8" stop-opacity=".35"/>
+                        <stop offset="1" stop-color="#e9a8d8" stop-opacity="0"/>
+                    </linearGradient>
+                </defs>
+                {% for value, y in c.ticks %}
+                    <line x1="0" x2="{{ c.width }}" y1="{{ y }}" y2="{{ y }}" class="grid-line"/>
+                    <text x="-12" y="{{ y + 4 }}" class="axis" text-anchor="end">{{ value }}</text>
+                {% endfor %}
+                {% for x, d in c.labels %}
+                    <text x="{{ x }}" y="{{ c.height + 26 }}" class="axis" text-anchor="middle">{{ d|day }}</text>
+                {% endfor %}
+                <path d="{{ c.area }}" fill="url(#area)"/>
+                <path d="{{ c.line }}" class="line"/>
+                <line x1="{{ c.peak.x }}" x2="{{ c.peak.x }}" y1="{{ c.peak.y }}" y2="{{ c.height }}" class="peak-line"/>
+                <circle cx="{{ c.peak.x }}" cy="{{ c.peak.y }}" r="5" class="peak-dot"/>
+            </svg>
+            <div class="chart__tip" style="left: {{ ((c.peak.x + 40) / (c.width + 50) * 100)|round(2) }}%; top: calc({{ ((c.peak.y + 10) / (c.height + 40) * 100)|round(2) }}% - 70px)">
+                <small>{{ c.peak.date|day }}</small>
+                <b>{{ c.peak.value }} вакансий</b>
+                <span class="chip-up">пик</span>
+            </div>
+        </div>
+        {% else %}
+            <div class="empty">Запустите первый поиск, и здесь появится график</div>
+        {% endif %}
+    </section>
+
+    {# ---------- компании плитками ---------- #}
+    <section class="panel companies">
+        <div class="panel__head">
+            <span class="panel__label">Топ компаний</span>
+            <a class="pill pill--sm" href="{{ url_for('analytics') }}">Все</a>
+        </div>
+        <div class="tiles">
+            {% for name, count in stats.top_companies[:4] %}
+                <a class="tile" href="{{ url_for('vacancies', company=name) }}">
+                    <span class="tile__value">{{ count }} <small>вак.</small></span>
+                    <span class="tile__salary">
+                        {% if stats.company_salary.get(name) %}~{{ stats.company_salary[name]|money }} ₽{% else %}без зарплаты{% endif %}
+                    </span>
+                    <span class="tile__name">{{ name }}</span>
+                </a>
+            {% else %}
+                <p class="muted">Пока нет данных</p>
+            {% endfor %}
+        </div>
+    </section>
+
+    {# ---------- последние вакансии ---------- #}
+    <section class="panel latest">
+        <div class="panel__head">
+            <span class="panel__label">Свежие вакансии</span>
+            <div class="history">
+                {% for s in searches[:3] %}
+                    <a class="pill pill--sm" href="{{ url_for('vacancies', query=s.query) }}">{{ s.query }} · {{ s.found }}</a>
+                {% endfor %}
+                <a class="pill pill--sm pill--accent" href="{{ url_for('vacancies') }}">Все вакансии</a>
+            </div>
+        </div>
+        <div class="rows">
+            {% for v in latest %}{{ vacancy_row(v) }}{% else %}<div class="empty">Вакансий пока нет</div>{% endfor %}
+        </div>
+    </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.querySelectorAll('[data-tabs]').forEach(function (box) {
+        box.querySelectorAll('[data-tab]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                box.querySelectorAll('[data-tab]').forEach(function (b) { b.classList.toggle('active', b === btn); });
+                box.querySelectorAll('[data-pane]').forEach(function (p) { p.hidden = p.dataset.pane !== btn.dataset.tab; });
+            });
+        });
+    });
+</script>
+{% endblock %}
